@@ -11,6 +11,8 @@ exercises. Teachers and admins get their own pages, including PDF upload.
 The vocabulary this project uses — *notion*, *competence*, **connexion de
 développement**, **LLM endpoint** — is defined in [`GLOSSARY.md`](GLOSSARY.md).
 Decisions that shaped the code are in [`docs/adr/`](docs/adr/).
+The [C1–C3 evidence guide](docs/c1-c2-c3-evidence.md) links the implementation,
+tests and deployment runs used in the course evaluation, with their limits.
 
 ## Run it locally
 
