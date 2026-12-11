@@ -2292,6 +2292,7 @@ async def evaluation_endpoint(
 
         notion_data = build_notion_data_with_scores(data.notion_key, sso_id, session)
         notion_nom = notion_data["notion_nom"]
+        deadline = LLMDeadline(client, MODEL)
 
         q_bas = generate_mixed_test(
             notion=data.notion_key,
