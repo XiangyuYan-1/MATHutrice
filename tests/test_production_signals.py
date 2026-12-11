@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from contextlib import contextmanager
 
 import pytest
 
@@ -63,3 +64,36 @@ def test_a_caught_chat_failure_is_reported_before_the_answer(monkeypatch):
 
     assert answer == "Erreur: provider failed"
     assert reported == [failure]
+
+
+def test_cleanup_reports_under_its_own_process_identity(monkeypatch):
+    events = []
+    failure = RuntimeError("cleanup failed")
+    client = SimpleNamespace(capture_exception=lambda exc: events.append(("error", exc)))
+
+    @contextmanager
+    def fake_context(*, client):
+        events.append(("context", client))
+        yield
+
+    def fail_cleanup():
+        events.append(("cleanup",))
+        raise failure
+
+    monkeypatch.setattr(app.posthog, "new_context", fake_context)
+    monkeypatch.setattr(
+        app.posthog,
+        "identify_context",
+        lambda identity: events.append(("identity", identity)),
+    )
+    monkeypatch.setattr(app, "delete_old_conversations", fail_cleanup)
+
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        app.cleanup_old_conversations(client)
+
+    assert events == [
+        ("context", client),
+        ("identity", "mathutrice-cleanup"),
+        ("cleanup",),
+        ("error", failure),
+    ]

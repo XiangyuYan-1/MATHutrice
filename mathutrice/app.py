@@ -67,7 +67,20 @@ def create_db_and_tables():
 # ------------------------------------------------------------------
 
 
-def cleanup_old_conversations():
+def cleanup_old_conversations(posthog_client=None):
+    if not posthog_client:
+        return delete_old_conversations()
+
+    with posthog.new_context(client=posthog_client):
+        posthog.identify_context("mathutrice-cleanup")
+        try:
+            return delete_old_conversations()
+        except Exception as exc:
+            posthog_client.capture_exception(exc)
+            raise
+
+
+def delete_old_conversations():
     with DBSession(engine) as session:
         cutoff = datetime.utcnow() - timedelta(hours=24)
 
@@ -165,7 +178,9 @@ async def lifespan(app: FastAPI):
     seed_missing(engine)
 
     scheduler = BackgroundScheduler()
-    scheduler.add_job(cleanup_old_conversations, "interval", hours=1)
+    scheduler.add_job(
+        cleanup_old_conversations, "interval", hours=1, args=[posthog_client]
+    )
     scheduler.start()
 
     yield
