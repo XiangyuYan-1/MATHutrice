@@ -67,7 +67,20 @@ def create_db_and_tables():
 # ------------------------------------------------------------------
 
 
-def cleanup_old_conversations():
+def cleanup_old_conversations(posthog_client=None):
+    if not posthog_client:
+        return delete_old_conversations()
+
+    with posthog.new_context(client=posthog_client):
+        posthog.identify_context("mathutrice-cleanup")
+        try:
+            return delete_old_conversations()
+        except Exception as exc:
+            posthog_client.capture_exception(exc)
+            raise
+
+
+def delete_old_conversations():
     with DBSession(engine) as session:
         cutoff = datetime.utcnow() - timedelta(hours=24)
 
@@ -97,6 +110,7 @@ def cleanup_old_conversations():
 # Export only application records. Some third-party HTTP clients include full
 # request URLs in logs, and an endpoint URL can itself contain a credential.
 _posthog_log_filter = logging.Filter("mathutrice")
+request_logger = logging.getLogger("mathutrice.requests")
 
 
 def start_production_signals():
@@ -165,7 +179,9 @@ async def lifespan(app: FastAPI):
     seed_missing(engine)
 
     scheduler = BackgroundScheduler()
-    scheduler.add_job(cleanup_old_conversations, "interval", hours=1)
+    scheduler.add_job(
+        cleanup_old_conversations, "interval", hours=1, args=[posthog_client]
+    )
     scheduler.start()
 
     yield
@@ -257,8 +273,25 @@ from mathutrice.lacune_evaluation.LLM_as_Evaluator import (  # noqa: E402
 async def posthog_context(request: Request, call_next):
     posthog_client = getattr(request.app.state, "posthog_client", None)
 
+    async def serve_and_log():
+        try:
+            response = await call_next(request)
+        except Exception:
+            status_code = 500
+            raise
+        else:
+            status_code = response.status_code
+            return response
+        finally:
+            # Log a route template, never a URL, query string or student data.
+            route = request.scope.get("route")
+            route_name = route.path if route else "<unmatched>"
+            request_logger.info(
+                "%s %s %s", request.method, route_name, status_code
+            )
+
     if not posthog_client:
-        return await call_next(request)
+        return await serve_and_log()
 
     with posthog.new_context(client=posthog_client):
         user = request.session.get("user")
@@ -266,7 +299,7 @@ async def posthog_context(request: Request, call_next):
         if user and user.get("email"):
             posthog.identify_context(user["email"])
 
-        return await call_next(request)
+        return await serve_and_log()
 
 
 app.add_middleware(
@@ -2292,6 +2325,7 @@ async def evaluation_endpoint(
 
         notion_data = build_notion_data_with_scores(data.notion_key, sso_id, session)
         notion_nom = notion_data["notion_nom"]
+        deadline = LLMDeadline(client, MODEL)
 
         q_bas = generate_mixed_test(
             notion=data.notion_key,
@@ -2347,6 +2381,9 @@ async def evaluation_endpoint(
         }
 
     except Exception as e:
+        report_caught_exception(
+            e, getattr(request.app.state, "posthog_client", None)
+        )
         return JSONResponse(status_code=500, content={"ok": False, "error": str(e)})
 
 
